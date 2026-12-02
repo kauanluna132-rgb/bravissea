@@ -71,8 +71,8 @@ export async function trackLead(event: LeadEvent) {
   if (!advertisingAllowed || readChoice("advertising") === "denied") return;
   const permitted = await canTrack("advertising");
   if (!permitted || !advertisingAllowed || readChoice("advertising") === "denied") return;
-  void trackSiteEvent("Contact", event.vessel_id, event.source);
   const id = crypto.randomUUID();
+  void trackSiteEvent("Contact", event.vessel_id, event.source, id);
   const payload = leadPayload(event, id);
   window.dataLayer.push(payload);
   // GTM's published click triggers own Meta/Google Contact conversions.
@@ -91,15 +91,21 @@ export async function trackLead(event: LeadEvent) {
 export async function leadSubmissionMeasurement(ttclid?: string) {
  const allowedAtAction = advertisingAllowed && readChoice("advertising") !== "denied";
  if (!allowedAtAction || !(await canTrack("advertising")) || !advertisingAllowed || readChoice("advertising") === "denied") return { allowed: false };
- let ttp = "";
- try { ttp = decodeURIComponent(document.cookie.split("; ").find(c => c.startsWith("_ttp="))?.slice(5) || ""); } catch { /* Missing/invalid cookie is optional. */ }
- return { allowed: true, ttp, locale: navigator.language, page: `${location.origin}${location.pathname}`, ...(ttclid ? { ttclid } : {}) };
+ const readCookie = (name: string) => {
+  try { return decodeURIComponent(document.cookie.split("; ").find(c => c.startsWith(`${name}=`))?.slice(name.length + 1) || ""); }
+  catch { return ""; }
+ };
+ const ttp = readCookie("_ttp"), fbp = readCookie("_fbp");
+ let fbc = readCookie("_fbc");
+ const fbclid = getLeadAttribution().fbclid;
+ if (!fbc && fbclid && /^[A-Za-z0-9_.-]{1,400}$/.test(fbclid)) fbc = `fb.1.${Date.now()}.${fbclid}`;
+ return { allowed: true, ttp, fbp, fbc, locale: navigator.language, page: `${location.origin}${location.pathname}`, ...(ttclid ? { ttclid } : {}) };
 }
 
-export async function trackSiteEvent(event: "ViewContent" | "Contact", vesselId?: string, source = "catalog") {
+export async function trackSiteEvent(event: "ViewContent" | "Contact", vesselId?: string, source = "catalog", eventId?: string) {
  const measurement = await leadSubmissionMeasurement(getLeadAttribution().ttclid);
  if (!measurement.allowed) return;
- const id = crypto.randomUUID();
+ const id = eventId || crypto.randomUUID();
  const body=JSON.stringify({event,id,vesselId,source,measurement});
  // Retrying uses the same ID. The durable server outbox handles provider failures.
  try {
